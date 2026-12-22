@@ -4,11 +4,12 @@ import { loadConfig } from "./config.js";
 import { createDatabase, initializeDatabase } from "./db.js";
 import { prepareMenuMedia } from "./menu-media.js";
 
-const config = loadConfig();
-const database = createDatabase(config.databasePath);
 let store;
+let database;
 
 try {
+    const config = loadConfig();
+    database = createDatabase(config.databasePath);
     store = initializeDatabase(database);
     const menuMedia = await prepareMenuMedia(config.menuMediaUrl, dirname(config.databasePath));
     const bot = createBot(config, store, menuMedia);
@@ -66,6 +67,6 @@ catch (error) {
 finally {
     if (store)
         store.close();
-    else
+    else if (database)
         database.close();
 }

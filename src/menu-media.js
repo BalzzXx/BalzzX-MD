@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import ffmpegPath from "ffmpeg-static";
+import { resolveFfmpegPath } from "./ffmpeg.js";
 
 const execFile = promisify(execFileCallback);
 const MAX_SOURCE_SIZE = 25 * 1024 * 1024;
@@ -49,50 +49,61 @@ export function buildVideoToGifArgs(inputPath, outputPath) {
     ];
 }
 
-export async function prepareMenuMedia(mediaUrl, cacheDirectory = "./data") {
+export async function prepareMenuMedia(mediaUrl, cacheDirectory = "./data", fetchImpl = fetch) {
     const url = new URL(mediaUrl);
     if (url.protocol !== "https:" || url.username || url.password)
         throw new Error("Menu media URL must be a public HTTPS URL");
-    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-    if (!response.ok)
-        throw new Error(`Menu media request returned HTTP ${response.status}`);
-    const finalUrl = new URL(response.url);
-    if (finalUrl.protocol !== "https:")
-        throw new Error("Menu media redirect must use HTTPS");
-    const media = classifyMenuMedia(response.headers.get("content-type") ?? "", finalUrl.toString());
-    const declaredSize = Number(response.headers.get("content-length"));
-    if (Number.isFinite(declaredSize) && declaredSize > MAX_SOURCE_SIZE)
-        throw new Error("Menu media file exceeds the 25 MB size limit");
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength === 0 || bytes.byteLength > MAX_SOURCE_SIZE)
-        throw new Error("Menu media response is empty or exceeds the 25 MB size limit");
-
-    const outputDirectory = resolve(process.cwd(), cacheDirectory);
-    await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
-    if (media.type !== "video") {
-        const path = join(outputDirectory, `menu-media${media.extension}`);
-        await writeFile(path, bytes, { mode: 0o600 });
-        return { type: media.type, path };
-    }
-
-    if (!ffmpegPath)
-        throw new Error("The bundled FFmpeg binary is unavailable for video menu conversion");
-    const temporaryDirectory = await mkdtemp(join(tmpdir(), "balzzx-menu-"));
-    const inputPath = join(temporaryDirectory, "menu-source.video");
-    const outputPath = join(outputDirectory, "menu-media.gif");
+    let response;
     try {
-        await writeFile(inputPath, bytes, { mode: 0o600 });
-        await execFile(ffmpegPath, buildVideoToGifArgs(inputPath, outputPath), {
-            timeout: 60_000,
-            maxBuffer: 2 * 1024 * 1024
-        });
-        const outputStats = await stat(outputPath);
-        if (outputStats.size === 0 || outputStats.size > MAX_GIF_SIZE) {
-            throw new Error("Converted menu GIF is empty or exceeds the 45 MB Telegram limit");
+        response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
+        if (!response.ok)
+            throw new Error(`Menu media request returned HTTP ${response.status}`);
+        const finalUrl = new URL(response.url);
+        if (finalUrl.protocol !== "https:")
+            throw new Error("Menu media redirect must use HTTPS");
+        const media = classifyMenuMedia(response.headers.get("content-type") ?? "", finalUrl.toString());
+        const declaredSize = Number(response.headers.get("content-length"));
+        if (Number.isFinite(declaredSize) && declaredSize > MAX_SOURCE_SIZE)
+            throw new Error("Menu media file exceeds the 25 MB size limit");
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        if (bytes.byteLength === 0 || bytes.byteLength > MAX_SOURCE_SIZE)
+            throw new Error("Menu media response is empty or exceeds the 25 MB size limit");
+
+        const outputDirectory = resolve(process.cwd(), cacheDirectory);
+        await mkdir(outputDirectory, { recursive: true, mode: 0o700 });
+        if (media.type !== "video") {
+            const path = join(outputDirectory, `menu-media${media.extension}`);
+            await writeFile(path, bytes, { mode: 0o600 });
+            return { type: media.type, path };
         }
-        return { type: "animation", path: outputPath };
+
+        const ffmpegPath = await resolveFfmpegPath();
+        if (!ffmpegPath)
+            throw new Error("No usable FFmpeg binary is available for video menu conversion");
+        const temporaryDirectory = await mkdtemp(join(tmpdir(), "balzzx-menu-"));
+        const inputPath = join(temporaryDirectory, "menu-source.video");
+        const outputPath = join(outputDirectory, "menu-media.gif");
+        try {
+            await writeFile(inputPath, bytes, { mode: 0o600 });
+            await execFile(ffmpegPath, buildVideoToGifArgs(inputPath, outputPath), {
+                timeout: 60_000,
+                maxBuffer: 2 * 1024 * 1024
+            });
+            const outputStats = await stat(outputPath);
+            if (outputStats.size === 0 || outputStats.size > MAX_GIF_SIZE) {
+                throw new Error("Converted menu GIF is empty or exceeds the 45 MB Telegram limit");
+            }
+            return { type: "animation", path: outputPath };
+        }
+        finally {
+            await rm(temporaryDirectory, { recursive: true, force: true });
+        }
     }
-    finally {
-        await rm(temporaryDirectory, { recursive: true, force: true });
+    catch (error) {
+        console.warn(`Could not prepare remote menu media; using bundled fallback: ${error.message}`);
+        return {
+            type: "animation",
+            path: resolve(process.cwd(), "assets/balzzx-menu.gif")
+        };
     }
 }

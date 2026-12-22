@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import ffmpegPath from "ffmpeg-static";
+import { resolveFfmpegPath } from "./ffmpeg.js";
 
 const execFile = promisify(execFileCallback);
 const MAX_SOURCE_SIZE = 20 * 1024 * 1024;
@@ -124,8 +124,9 @@ export function buildVideoToHdArgs(inputPath, outputPath) {
 export async function convertVideoToHd(bytes) {
     if (bytes.byteLength === 0 || bytes.byteLength > MAX_SOURCE_SIZE)
         throw new Error("Video is empty or exceeds the 20 MB input limit");
+    const ffmpegPath = await resolveFfmpegPath();
     if (!ffmpegPath)
-        throw new Error("The bundled FFmpeg binary is unavailable");
+        throw new Error("No usable FFmpeg binary is available");
     const temporaryDirectory = await mkdtemp(join(tmpdir(), "balzzx-hd-"));
     const inputPath = join(temporaryDirectory, "source.video");
     const outputPath = join(temporaryDirectory, "video-hd.mp4");

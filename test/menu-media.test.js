@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildVideoToGifArgs, classifyMenuMedia } from "../src/menu-media.js";
+import { buildVideoToGifArgs, classifyMenuMedia, prepareMenuMedia } from "../src/menu-media.js";
 
 test("menu media is classified from response content type", () => {
     assert.deepEqual(classifyMenuMedia("image/jpeg", "https://kappa.lol/5VJjsi"), {
@@ -37,4 +37,12 @@ test("video conversion generates a short silent looping GIF", () => {
     assert.ok(args.some((arg) => arg.includes("fps=15,scale=1000:-2:flags=lanczos")));
     assert.ok(args.some((arg) => arg.includes("paletteuse=dither=sierra2_4a")));
     assert.equal(args.at(-1), "output.gif");
+});
+
+test("menu media falls back to a bundled asset when remote media fails", async () => {
+    const result = await prepareMenuMedia("https://example.com/menu.mp4", "./data", async () => {
+        throw new Error("network unavailable");
+    });
+    assert.equal(result.type, "animation");
+    assert.match(result.path, /assets\/balzzx-menu\.gif$/);
 });
